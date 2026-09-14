@@ -135,7 +135,7 @@ nix run github:Fractal-Tess/scorch/v0.7.0#scorch -- --help
 nix run github:Fractal-Tess/scorch/v0.7.0#scorchd -- --help
 ```
 
-Use `github:Fractal-Tess/scorch/v0.7.0` as a flake input. The flake exports packages, an overlay, NixOS and Home Manager modules, checks, and the Agent Skill. See the [Nix guide](docs/src/pages/nix.astro) for a complete declarative configuration.
+Use `github:Fractal-Tess/scorch/v0.7.0` as a flake input. The flake exports packages, an overlay, NixOS and Home Manager modules, checks, and the Agent Skill. The NixOS service is enabled at boot by default; set `services.scorchd.autoStart = false` to retain a manually startable unit without an automatic boot edge. Both package defaults track the flake's tested `0.7.0` release binaries, while explicit `package` values may override them. See the [Nix guide](docs/src/pages/nix.astro) for a complete declarative configuration.
 
 ## Python and JavaScript clients
 

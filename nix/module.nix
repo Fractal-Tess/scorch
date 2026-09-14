@@ -106,6 +106,11 @@ in
 
     services.scorchd = {
       enable = mkEnableOption "the Scorch web search and extraction service";
+      autoStart = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Start scorchd automatically at boot. When false, retain the unit for manual starts.";
+      };
       package = mkOption {
         type = types.package;
         default = self.packages.${system}.scorchd;
@@ -225,7 +230,7 @@ in
       systemd.services.scorchd = {
         description = "Scorch web search and extraction service";
         documentation = [ "https://github.com/Fractal-Tess/scorch" ];
-        wantedBy = [ "multi-user.target" ];
+        wantedBy = lib.optional server.autoStart "multi-user.target";
         wants = [ "network-online.target" ];
         after = [ "network-online.target" ];
         environment = server.environment // {
