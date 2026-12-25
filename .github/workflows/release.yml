@@ -25,7 +25,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out requested revision
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -44,12 +44,12 @@ jobs:
           jq --null-input \
             --arg version "${VERSION}" \
             --arg sourceSha "$(git rev-parse HEAD)" \
-            --arg rustVersion "1.97.1" \
+            --arg rustVersion "1.101.0" \
             '{version: $version, sourceSha: $sourceSha, rustVersion: $rustVersion}' \
             > release-manifest.json
 
       - name: Upload source manifest
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scorch-v${{ inputs.version }}-manifest
           path: |
@@ -67,14 +67,14 @@ jobs:
         include:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            v8_sha256: a2681fde53018abd3366018f132617dd598002df78f156c7bc6d2ff608b56567
+            v8_sha256: f48762ca10d1f1fc605a441c5ae430ec8ce1e9e80f14d78fbc42cb878c30b476
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            v8_sha256: e368d0cb41c179c43a990e4ec4a55e44dd9762f1d34be15696acc4433f8a6c92
+            v8_sha256: 539e283815a396a5796f32858b42e517b858ebaaeaaad05d03290ee8c864a527
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out resolved source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
@@ -97,13 +97,13 @@ jobs:
           sudo apt-get install --yes clang cmake git libclang-dev perl pkg-config xz-utils
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: "1.97.1"
+          toolchain: "1.101.0"
           targets: ${{ matrix.target }}
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
 
@@ -115,7 +115,7 @@ jobs:
           archive="$RUNNER_TEMP/librusty_v8.a.gz"
           curl --fail --location --retry 5 \
             --output "${archive}" \
-            "https://github.com/denoland/rusty_v8/releases/download/v137.3.0/librusty_v8_release_${TARGET}.a.gz"
+            "https://github.com/denoland/rusty_v8/releases/download/v150.4.0/librusty_v8_simdutf_release_${TARGET}.a.gz"
           echo "${V8_SHA256}  ${archive}" | sha256sum --check --strict
           gzip -cd "${archive}" > "$RUNNER_TEMP/librusty_v8.a"
 
@@ -133,7 +133,7 @@ jobs:
       - name: Verify dependency policy
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
-          cargo install cargo-deny --version 0.20.2 --locked
+          cargo install cargo-deny --version 0.22.3 --locked
           cargo deny check advisories licenses sources
 
       - name: Build release binaries
@@ -196,7 +196,7 @@ jobs:
           rm -rf "${root}"
 
       - name: Upload prepared archive
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scorch-v${{ steps.version.outputs.version }}-${{ matrix.target }}
           path: |
@@ -232,7 +232,7 @@ jobs:
           done
 
       - name: Upload scratch image input
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scorch-v${{ steps.version.outputs.version }}-docker-${{ matrix.target == 'x86_64-unknown-linux-gnu' && 'amd64' || 'arm64' }}
           path: |
