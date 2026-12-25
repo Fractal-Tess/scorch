@@ -16,7 +16,7 @@ edition = "2024"
 authors = ["Fractal-Tess <vgfractal@gmail.com>"]
 license = "MIT"
 repository = "https://github.com/Fractal-Tess/scorch"
-rust-version = "1.97"
+rust-version = "1.100"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
@@ -28,7 +28,7 @@ dom_smoothie = "0.20.0"
 futures-util = "0.3.33"
 htmd = "0.8.1"
 httpdate = "1.0.3"
-obscura-browser = { git = "https://github.com/h4ckf0r0day/obscura.git", rev = "f458a7f23d4a9827f8be993c6340ef829211623c", features = ["stealth"] }
+obscura-browser = { git = "https://github.com/h4ckf0r0day/obscura.git", rev = "508d54ebe01904df040f5952761a2c1b672dff4a", features = ["stealth"] }
 quick-xml = "0.43.0"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls", "stream"] }
 rmcp = { version = "3.1.2", default-features = false, features = ["macros", "server", "transport-io"] }
@@ -47,17 +47,16 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 url = { version = "2.5.8", features = ["serde"] }
 uuid = { version = "1.24.0", features = ["serde", "v7"] }
 
-# Obscura fetches `<script src>` and ES modules over its plain HTTP client while
-# fetching the document, stylesheets, and images over its stealth client. The two
-# clients hold separate connection pools, so every render paid a second TCP and
-# TLS handshake to its own origin, and subresources carried a different TLS
-# fingerprint than the navigation that requested them. The fork routes both over
-# the page's own client, re-exports its stealth types for the slot pool, gives
-# the stealth transport the same bounded script cache/singleflight policy as the
-# plain transport, and retains the earlier response-handoff API in the pinned
-# fork. Remove this patch once all four changes land upstream.
+# Obscura fetches `<script src>` and CORS preflights over its plain HTTP client
+# while everything else on a stealth page uses its stealth client. The two hold
+# separate connection pools, so a render paid a second TCP and TLS handshake to
+# its own origin, and those requests carried a different TLS fingerprint than the
+# navigation behind them. The fork sends both over the page's own client,
+# re-exports that client's type for the slot pool, shares public scripts between
+# the pages of one client, and reports whether a page could run author code. It
+# is four commits on the revision above. Remove this patch once they land there.
 [patch."https://github.com/h4ckf0r0day/obscura.git"]
-obscura-browser = { git = "https://github.com/Fractal-Tess/obscura.git", rev = "d4b643b4585fd61e89e9263ce0ec5a8de366f7c5" }
+obscura-browser = { git = "https://github.com/Fractal-Tess/obscura.git", rev = "16a7f3b3936d143d305e96b8b5abbb9baaccf395" }
 
 [profile.release]
 opt-level = 3

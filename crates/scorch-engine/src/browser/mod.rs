@@ -58,12 +58,11 @@ impl BrowserManager {
 
     /// Render one throwaway page before serving traffic.
     ///
-    /// The browser engine initialises process-wide state (V8 platform, snapshot,
-    /// font and style caches) lazily on the first render. Two renders entering
-    /// that cold path at once segfault the process, which is fatal for every
-    /// in-flight request because the engine runs in-process. Doing one render
-    /// here forces the initialisation to completion while nothing else can be
-    /// running, so later concurrent renders only ever hit the warm path.
+    /// The browser engine initialises process-wide state (V8 platform, snapshot)
+    /// lazily on the first render. Doing one render here pays that cost before
+    /// the first caller can be waiting on it. Older engine versions also
+    /// segfaulted when two renders entered that cold path at once; the engine
+    /// now serialises it, and this keeps the service from depending on that.
     ///
     /// The state is per process, not per manager, so this runs exactly once and
     /// any manager built while it is still running waits for it to finish.

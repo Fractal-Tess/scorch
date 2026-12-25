@@ -463,7 +463,7 @@ impl CacheWarmer {
         let bytes = job.input.html.len();
         let reserved =
             self.retained_bytes
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                     current
                         .checked_add(bytes)
                         .filter(|next| *next <= MAX_CACHE_WARM_BYTES)

@@ -1,16 +1,18 @@
 use std::{
     collections::BTreeMap,
+    panic::AssertUnwindSafe,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
+use futures_util::FutureExt;
 use obscura_browser::{BrowserContext, Page, StealthHttpClient};
 use tokio::{
     sync::{OwnedSemaphorePermit, mpsc, oneshot},
     time::timeout,
 };
-use tracing::debug;
+use tracing::{debug, error};
 use uuid::Uuid;
 
 use crate::{
@@ -37,8 +39,8 @@ const PROCESS_RESOURCE_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 ///
 /// Renders that land on the same slot therefore share connections and TLS
 /// sessions with each other, which is weaker isolation than a context per
-/// render gave. Cookies are still isolated: the slot's jar is cleared before
-/// each render. The only retained response bodies are explicitly public,
+/// render gave. Cookies, `localStorage`, and IndexedDB are still isolated: the
+/// slot's stores are emptied before each render. The only retained response bodies are explicitly public,
 /// anonymous scripts accepted by Obscura's bounded HTTP cache; documents and
 /// credentialed responses never enter it. Requests still go through the safe
 /// proxy, and a reused tunnel is pinned to the address the policy already
@@ -113,10 +115,10 @@ impl ObscuraBackend {
         // Sent without awaiting: the slot came off the idle list, so its channel
         // has room, and an await here would be a point at which a cancelled
         // request could drop the job after taking the slot but before anything
-        // could hand it back. A failure means the worker thread is gone, which
-        // under `panic = "abort"` cannot happen without taking the process with
-        // it, and the slot is deliberately not returned because it has no worker
-        // left to run anything.
+        // could hand it back. A failure means the worker thread is gone. Workers
+        // contain render panics, so that is only expected if its runtime could
+        // not be built, and the slot is deliberately not returned because it has
+        // no worker left to run anything.
         self.slots[slot]
             .try_send(job)
             .map_err(|_| EngineError::Browser("render slot stopped unexpectedly".into()))?;
@@ -134,6 +136,33 @@ struct Slot {
     /// fresh one every time. Handing the first page's client to later pages is
     /// what reuses stealth connections across renders assigned to this slot.
     stealth: Option<Arc<StealthHttpClient>>,
+}
+
+impl Slot {
+    fn new(index: usize, proxy_url: &str) -> Self {
+        Self {
+            context: Arc::new(BrowserContext::with_options(
+                format!("scorch-slot-{index}"),
+                Some(proxy_url.to_owned()),
+                crate::OBSCURA_STEALTH,
+            )),
+            stealth: None,
+        }
+    }
+
+    /// Drop everything a page can store, keeping the connections.
+    ///
+    /// `localStorage` and IndexedDB belong to the browser context, which
+    /// outlives a render, so without this a site would find what an earlier
+    /// scrape of it left behind. Returns `None` if something still holds the
+    /// context, because it could then keep writing to the old stores.
+    fn into_clean(mut self) -> Option<Self> {
+        let context = Arc::get_mut(&mut self.context)?;
+        context.cookie_jar.clear();
+        context.local_storage = Arc::default();
+        context.indexed_db = Arc::default();
+        Some(self)
+    }
 }
 
 fn worker(
@@ -154,7 +183,7 @@ fn worker(
     // this runtime; if it stopped between renders, those tasks would not see a
     // peer close its end until a later render tried to write to it.
     runtime.block_on(async move {
-        let mut slot: Option<Slot> = None;
+        let mut retained: Option<Slot> = None;
         while let Some(job) = jobs.recv().await {
             let Job {
                 url,
@@ -164,18 +193,36 @@ fn worker(
                 reply,
                 permit,
             } = job;
-            let slot = slot.get_or_insert_with(|| Slot {
-                context: Arc::new(BrowserContext::with_options(
-                    format!("scorch-slot-{index}"),
-                    Some(proxy_url.clone()),
-                    crate::OBSCURA_STEALTH,
-                )),
-                stealth: None,
-            });
-            // Nothing of the previous render may be visible to this one.
-            slot.context.cookie_jar.clear();
-            let result =
-                render_page(slot, &config, &url, request_timeout, wait_for, block_media).await;
+            // Nothing of the previous render may be visible to this one. A slot
+            // that cannot be proven clean is replaced, at the cost of its
+            // pooled connections.
+            let mut slot = retained
+                .take()
+                .and_then(Slot::into_clean)
+                .unwrap_or_else(|| Slot::new(index, &proxy_url));
+            let render = AssertUnwindSafe(render_page(
+                &mut slot,
+                &config,
+                &url,
+                request_timeout,
+                wait_for,
+                block_media,
+            ))
+            .catch_unwind()
+            .await;
+            // A panic that escaped would end this thread and shrink the pool
+            // for the life of the process, so it costs only this render, and
+            // the slot it may have left half-updated is discarded.
+            let result = match render {
+                Ok(result) => {
+                    retained = Some(slot);
+                    result
+                }
+                Err(_) => {
+                    error!(slot = index, "browser render panicked");
+                    Err(EngineError::Browser("Obscura render panicked".into()))
+                }
+            };
             let _ = reply.send(result);
             if let Ok(mut idle) = idle.lock() {
                 idle.push(index);
@@ -215,10 +262,6 @@ async fn render_page(
     }
     let page_elapsed = started.elapsed();
     page.set_viewport(VIEWPORT);
-    // Scorch consumes response metadata for cache safety but never exposes CDP
-    // response-body retrieval. Avoid duplicating every document, script, and
-    // Fetch/XHR body into Obscura's diagnostic buffers.
-    page.set_response_body_recording(false);
     page.set_navigation_timeout(request_timeout);
     page.set_blocked_urls(blocked_url_patterns(block_media));
     let navigation_started = Instant::now();
@@ -416,4 +459,86 @@ fn blocked_url_patterns(block_media: bool) -> Vec<String> {
 
 fn duration_millis(duration: Duration) -> u64 {
     duration.as_millis().min(u128::from(u64::MAX)) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::Semaphore,
+    };
+
+    use super::*;
+
+    /// Reports what an earlier visit left behind, then leaves something behind.
+    const VISIT: &str = r#"<!doctype html><title>visit</title>
+<p id="cookie"></p><p id="local"></p><p id="indexed"></p>
+<script>
+  const report = (id, value) => { document.getElementById(id).textContent = id + "=" + value; };
+  report("cookie", document.cookie || "empty");
+  document.cookie = "visited=yes";
+  report("local", localStorage.getItem("visited") || "empty");
+  localStorage.setItem("visited", "yes");
+  let created = false;
+  const open = indexedDB.open("visits");
+  open.onupgradeneeded = () => { created = true; open.result.createObjectStore("seen"); };
+  open.onsuccess = () => report("indexed", created ? "empty" : "yes");
+</script>"#;
+
+    /// An HTTP proxy that answers every request with [`VISIT`], so a render can
+    /// use a public-looking origin without reaching the network.
+    async fn start_visit_proxy() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        if stream.read_buf(&mut request).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                    }
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{VISIT}",
+                        VISIT.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        });
+        url
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_render_cannot_read_what_an_earlier_render_stored() {
+        let config = EngineConfig {
+            max_concurrency: 1,
+            ..EngineConfig::default()
+        };
+        let backend = ObscuraBackend::new(config, start_visit_proxy().await);
+        let permits = Arc::new(Semaphore::new(1));
+
+        for visit in 1..=2 {
+            let permit = Arc::clone(&permits).acquire_owned().await.unwrap();
+            let page = backend
+                .render(
+                    permit,
+                    "http://visits.example/",
+                    Duration::from_secs(30),
+                    Duration::from_millis(200),
+                    true,
+                )
+                .await
+                .unwrap();
+            for expected in ["cookie=empty", "local=empty", "indexed=empty"] {
+                assert!(
+                    page.html.contains(&format!(">{expected}<")),
+                    "visit {visit} should report {expected}: {}",
+                    page.html
+                );
+            }
+        }
+    }
 }
