@@ -5,6 +5,7 @@ use std::{
 };
 
 use dom_smoothie::Readability;
+use ego_tree::iter::Edge;
 use scorch_types::{Link, PageMetadata, ScrapeDocument, ScrapeEngine, ScrapeFormat, ScrapeOptions};
 use scraper::{Html, Selector};
 use url::Url;
@@ -13,6 +14,15 @@ use crate::{
     error::{EngineError, Result},
     fetch::FetchResponse,
 };
+
+/// Deepest node nesting that structured extraction accepts.
+///
+/// Markdown conversion recurses once per level, and overflowing the stack
+/// aborts the process rather than failing the request, so a page must not
+/// choose the depth. It overflows the 2 MiB stack of a blocking worker somewhere
+/// between 500 and 2,000 levels. Readability does not overflow, but its running
+/// time grows steeply over the same range.
+const MAX_CONTENT_DEPTH: usize = 256;
 
 #[derive(Clone)]
 pub(super) struct ExtractInput {
@@ -47,8 +57,19 @@ pub(super) fn extract(input: ExtractInput, options: &ScrapeOptions) -> Result<Sc
     let wants_html = wants(ScrapeFormat::Html);
     let wants_text = wants(ScrapeFormat::Text);
     let needs_content = wants_markdown || wants_html || wants_text;
+    let too_deep = needs_content && nests_deeper_than(&document, MAX_CONTENT_DEPTH);
     let (content_html, content_text, mut warnings) = if !needs_content {
         (Cow::Borrowed(""), None, Vec::new())
+    } else if too_deep {
+        (
+            Cow::Borrowed(html.as_ref()),
+            wants_text.then(|| root_text(&document)),
+            vec![
+                "the page nests elements too deeply to extract its structure; \
+                 Markdown contains its plain text"
+                    .into(),
+            ],
+        )
     } else if options.only_main_content {
         match readable_content(&html, &response.final_url) {
             Some((content, text)) => (Cow::Owned(content), wants_text.then_some(text), Vec::new()),
@@ -66,7 +87,9 @@ pub(super) fn extract(input: ExtractInput, options: &ScrapeOptions) -> Result<Sc
         )
     };
 
-    let mut markdown = if wants_markdown {
+    let mut markdown = if wants_markdown && too_deep {
+        Some(root_text(&document))
+    } else if wants_markdown {
         Some(
             htmd::convert(content_html.as_ref())
                 .map_err(|error| EngineError::Extraction(error.to_string()))?,
@@ -125,12 +148,33 @@ fn readable_content(html: &str, url: &str) -> Option<(String, String)> {
     ))
 }
 
+fn nests_deeper_than(document: &Html, limit: usize) -> bool {
+    let mut depth = 0_usize;
+    document.tree.root().traverse().any(|edge| {
+        match edge {
+            Edge::Open(_) => depth += 1,
+            Edge::Close(_) => depth -= 1,
+        }
+        depth > limit
+    })
+}
+
+/// The text a reader could see: the body without script and style source.
 fn root_text(document: &Html) -> String {
-    Selector::parse("body")
+    let Some(body) = Selector::parse("body")
         .ok()
         .and_then(|selector| document.select(&selector).next())
-        .map(|element| normalize_text(element.text()))
-        .unwrap_or_default()
+    else {
+        return String::new();
+    };
+    normalize_text(body.descendants().filter_map(|node| {
+        let text = node.value().as_text()?;
+        let is_source = node
+            .parent()
+            .and_then(|parent| parent.value().as_element().map(|element| element.name()))
+            .is_some_and(|name| matches!(name, "script" | "style" | "noscript" | "template"));
+        (!is_source).then_some(&**text)
+    }))
 }
 
 fn select_text(document: &Html, selector: &str) -> Option<String> {
@@ -239,6 +283,80 @@ mod tests {
         .unwrap();
 
         assert!(document.warnings.is_empty(), "{:?}", document.warnings);
+    }
+
+    fn extract_markdown(html: &str, only_main_content: bool) -> ScrapeDocument {
+        extract(
+            ExtractInput {
+                requested_url: "https://example.com".into(),
+                html: html.into(),
+                response: response(),
+                engine: ScrapeEngine::Obscura,
+                cache_ttl: None,
+                cache_observed_at: None,
+            },
+            &ScrapeOptions {
+                formats: vec![ScrapeFormat::Markdown],
+                only_main_content,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn deeply_nested_page_degrades_to_text_instead_of_overflowing_the_stack() {
+        let html = format!(
+            "{}deep text{}",
+            "<div>".repeat(5_000),
+            "</div>".repeat(5_000)
+        );
+
+        for only_main_content in [true, false] {
+            let document = extract_markdown(&html, only_main_content);
+            assert_eq!(document.markdown.as_deref(), Some("deep text"));
+            assert_eq!(document.warnings.len(), 1, "{:?}", document.warnings);
+        }
+    }
+
+    #[test]
+    fn full_page_text_leaves_out_script_and_style_source() {
+        let document = Html::parse_document(
+            "<body><style>p{}</style><p>Shown <b>text</b></p><script>let hidden = 1;</script></body>",
+        );
+
+        assert_eq!(root_text(&document), "Shown text");
+    }
+
+    #[test]
+    fn page_nested_up_to_the_limit_keeps_its_structure() {
+        // The root node, <html>, <body>, <h2>, and the text take five levels.
+        let wrappers = MAX_CONTENT_DEPTH - 5;
+        let html = format!(
+            "{}<h2>Heading</h2>{}",
+            "<div>".repeat(wrappers),
+            "</div>".repeat(wrappers)
+        );
+
+        let document = extract_markdown(&html, false);
+
+        assert_eq!(document.markdown.as_deref(), Some("## Heading"));
+        assert!(document.warnings.is_empty(), "{:?}", document.warnings);
+    }
+
+    #[test]
+    fn markdown_keeps_urls_and_code_unescaped() {
+        let document = extract_markdown(
+            r#"<p><a href="https://example.com/?a=1&amp;b=2"> Link </a></p><pre><code>if a &lt; b {}</code></pre>"#,
+            false,
+        );
+        let markdown = document.markdown.unwrap();
+
+        assert!(
+            markdown.contains("(https://example.com/?a=1&b=2)"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("if a < b {}"), "{markdown}");
     }
 
     #[test]
