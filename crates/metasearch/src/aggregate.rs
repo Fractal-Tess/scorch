@@ -188,22 +188,22 @@ impl MetaSearch {
             return Ok(output);
         }
 
-        let available = self
+        let (available, cooling): (Vec<_>, Vec<_>) = self
             .engines
             .iter()
             .filter(|slot| {
                 selected.is_none_or(|engines| slot.kind.is_some_and(|kind| engines.contains(&kind)))
             })
-            .filter(|slot| slot.available())
             .cloned()
-            .collect::<Vec<_>>();
+            .partition(|slot| slot.available());
         if available.is_empty() {
             return Err(Error::AllEnginesFailed(
                 "selected engines are unavailable or cooling down".into(),
             ));
         }
 
-        let attempted = available
+        // Engines that have not answered yet, in request order.
+        let mut pending = available
             .iter()
             .map(|slot| slot.engine.name())
             .collect::<Vec<_>>();
@@ -241,6 +241,7 @@ impl MetaSearch {
             else {
                 break;
             };
+            pending.retain(|engine| *engine != slot.engine.name());
             match result {
                 Ok(output) => {
                     slot.record_success();
@@ -269,16 +270,19 @@ impl MetaSearch {
             .iter()
             .map(|(_, output)| output.engine)
             .collect::<Vec<_>>();
-        for engine in attempted {
-            if !completed.contains(&engine)
-                && !failures.iter().any(|failure| failure.starts_with(engine))
-            {
-                debug!(
-                    engine,
-                    "metasearch collection window elapsed before engine completed"
-                );
-            }
+        for engine in pending {
+            debug!(
+                engine,
+                "metasearch collection window elapsed before engine completed"
+            );
+            failures.push(format!("{engine} did not respond before the search closed"));
         }
+        failures.extend(cooling.iter().map(|slot| {
+            format!(
+                "{} was skipped while cooling down after earlier failures",
+                slot.engine.name()
+            )
+        }));
         let hits = aggregate(outputs, query.limit);
         let output = MetaSearchOutput {
             engines_used: completed.into_iter().map(str::to_owned).collect(),
@@ -348,14 +352,16 @@ impl EngineSlot {
             .state
             .lock()
             .expect("engine state lock is not poisoned");
-        if state
-            .disabled_until
-            .is_some_and(|until| until > Instant::now())
-        {
-            return false;
+        match state.disabled_until {
+            Some(until) if until > Instant::now() => false,
+            Some(_) => {
+                *state = EngineState::default();
+                true
+            }
+            // Keep the failure count: only a success or a served cooldown
+            // clears it, otherwise the threshold could never be reached.
+            None => true,
         }
-        *state = EngineState::default();
-        true
     }
 
     fn record_success(&self) {
@@ -648,6 +654,58 @@ mod tests {
         assert_eq!(output.hits.len(), 1);
         assert_eq!(output.hits[0].sources, vec!["one", "two"]);
         assert_eq!(output.engines_used, vec!["one", "two"]);
+        assert_eq!(
+            output.engine_failures,
+            ["slow did not respond before the search closed"]
+        );
+    }
+
+    #[tokio::test]
+    async fn search_reports_engines_skipped_during_cooldown() {
+        let engines: Vec<Arc<dyn SearchEngine>> = vec![
+            Arc::new(FakeEngine {
+                name: "one",
+                delay: Duration::ZERO,
+                hits: vec![hit("https://example.com/", "Example")],
+            }),
+            Arc::new(FakeEngine {
+                name: "limited",
+                delay: Duration::ZERO,
+                hits: Vec::new(),
+            }),
+        ];
+        let search = MetaSearch::with_engines(MetaSearchConfig::default(), engines);
+        search.engines[1].record_failure(&search.config, &Error::RateLimited { engine: "limited" });
+
+        let output = search
+            .search(&SearchQuery::new("example", 5))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            output.engine_failures,
+            ["limited was skipped while cooling down after earlier failures"]
+        );
+    }
+
+    #[test]
+    fn repeated_failures_across_searches_reach_the_threshold() {
+        let slot = EngineSlot::new(
+            None,
+            Arc::new(FakeEngine {
+                name: "test",
+                delay: Duration::ZERO,
+                hits: Vec::new(),
+            }),
+            1,
+        );
+        let config = MetaSearchConfig::default();
+        let error = Error::Timeout { engine: "test" };
+        assert!(slot.available());
+        slot.record_failure(&config, &error);
+        assert!(slot.available());
+        slot.record_failure(&config, &error);
+        assert!(!slot.available());
     }
 
     #[tokio::test]
