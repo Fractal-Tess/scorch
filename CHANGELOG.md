@@ -4,6 +4,12 @@ All notable changes to Scorch are documented in this file. The project follows [
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-25
+
+### Fixed
+
+- The container image starts again. In the published `0.7.0` and `0.8.0` images the dynamic loader was not executable, so `docker run` failed with `exec /usr/local/bin/scorchd: permission denied`; the arm64 binaries had the same problem. The image also gets back its writable `/tmp`. Publishing now starts the image on both architectures first. The other downloads of `0.8.0` were not affected.
+
 ## [0.8.0] - 2026-12-25
 
 ### Security
@@ -190,7 +196,8 @@ All notable changes to Scorch are documented in this file. The project follows [
 - Embedded Obscura requests use fresh context, page, cookie, cache, and JavaScript state to prevent caller data leakage.
 - Render requests enforce one caller-visible deadline across validation, queueing, navigation, execution, serialization, and screenshots.
 
-[Unreleased]: https://github.com/Fractal-Tess/scorch/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Fractal-Tess/scorch/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/Fractal-Tess/scorch/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Fractal-Tess/scorch/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Fractal-Tess/scorch/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Fractal-Tess/scorch/compare/v0.5.1...v0.6.0

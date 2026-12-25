@@ -1,6 +1,6 @@
 {
   "name": "@fractal-tess/scorch",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Typed JavaScript client for the Scorch HTTP API",
   "type": "module",
   "sideEffects": false,

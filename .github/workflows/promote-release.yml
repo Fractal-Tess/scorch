@@ -117,6 +117,22 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.run_id }}
 
+      # Artifact storage drops file modes and empty directories, so restore what
+      # the image needs to start: executable binaries, loader, and a writable /tmp.
+      - name: Restore image file modes
+        run: |
+          for arch in amd64 arm64; do
+            image="image-context/docker/${arch}"
+            chmod 755 "${image}/scorch" "${image}/scorchd"
+            find "${image}/rootfs" -type f -path '*/lib*/*' -exec chmod 755 {} +
+            install -d -m1777 "${image}/rootfs/tmp"
+          done
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -136,11 +152,32 @@ jobs:
           cmp dist/scorchd-x86_64-unknown-linux-gnu image-context/docker/amd64/scorchd
           cmp dist/scorch-aarch64-unknown-linux-gnu image-context/docker/arm64/scorch
           cmp dist/scorchd-aarch64-unknown-linux-gnu image-context/docker/arm64/scorchd
-          chmod 755 image-context/docker/amd64/scorch image-context/docker/amd64/scorchd
           test "$(image-context/docker/amd64/scorch --version)" = "scorch ${VERSION}"
           test "$(image-context/docker/amd64/scorchd --version)" = "scorchd ${VERSION}"
           grep -F -- 'FROM scratch' image-context/Dockerfile
           grep -F -- "${TARGET}" manifest/release-manifest.json
+
+      - name: Start the image on both architectures
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --load --platform "linux/${arch}" \
+              --tag "scorch-check:${arch}" image-context
+            for binary in scorch scorchd; do
+              test "$(docker run --rm --platform "linux/${arch}" \
+                --entrypoint "/usr/local/bin/${binary}" \
+                "scorch-check:${arch}" --version)" = "${binary} ${VERSION}"
+            done
+          done
+          docker run --detach --name scorch-check --publish 127.0.0.1:33000:33000 \
+            scorch-check:amd64
+          if ! curl --fail --silent --show-error --retry 10 --retry-delay 1 \
+            --retry-all-errors http://127.0.0.1:33000/ready; then
+            docker logs scorch-check
+            exit 1
+          fi
+          docker rm --force scorch-check
 
       - name: Create draft release with immutable assets
         env:
