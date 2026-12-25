@@ -39,9 +39,10 @@ nix profile install github:Fractal-Tess/scorch/v0.7.0#scorchd</code></pre>
   <p>
     Add Scorch as an input, import its module, install <code>scorch</code>, and
     enable the <code>scorchd</code> unit. It is enabled at boot by default; set
-    <code>services.scorchd.autoStart = false</code> to keep the unit available
-    for manual starts without adding a boot dependency. The default service binds
-    only to loopback.
+    <code>services.scorchd.autoStart = false</code> to keep the unit available for
+    manual starts without adding a boot dependency. The default service binds only
+    to loopback.
+  </p>
   <div class="callout">
     <strong>Default endpoint.</strong> The service listens on
     <code>http://127.0.0.1:33000</code>, and the client uses the same URL by
@@ -127,8 +128,11 @@ scorch search "rust web extraction" --limit 3</code></pre>
           ><td>Define the hardened systemd service.</td></tr
         >
         <tr
-          ><td><code>services.scorchd.autoStart</code></td><td><code>true</code></td
-          ><td>Start the service at boot; <code>false</code> retains manual starts.</td></tr
+          ><td><code>services.scorchd.autoStart</code></td><td
+            ><code>true</code></td
+          ><td
+            >Start the service at boot; <code>false</code> retains manual starts.</td
+          ></tr
         >
         <tr
           ><td><code>address</code> / <code>port</code></td><td

@@ -150,11 +150,11 @@ const headings = [
   <p>
     Each Obscura request receives a fresh page and V8 state on a persistent
     render slot. Slots retain connection pools and explicitly public anonymous
-    scripts, while cookies are cleared between renders and document bodies are
-    not shared. Scorch retains network metadata for cache safety but disables
-    Obscura's unused CDP response-body buffers. Browser concurrency is bounded,
-    and one absolute deadline covers validation, queueing, navigation, explicit
-    waiting, and serialization.
+    scripts, while cookies, <code>localStorage</code>, and IndexedDB are emptied
+    between renders and document bodies are not shared. A render that panics
+    fails only its own request, and its slot is rebuilt. Browser concurrency is
+    bounded, and one absolute deadline covers validation, queueing, navigation,
+    explicit waiting, and serialization.
   </p>
   <p>
     Stealth transport is statically enabled. It provides browser-aligned TLS and
@@ -166,10 +166,11 @@ const headings = [
   </p>
   <div class="callout">
     Requests do not select a browser backend, rendering mode, or transport.
-    Every scrape gets a fresh page and an empty cookie jar, with stealth
-    transport always enabled. Renders are dispatched onto a fixed set of
-    long-lived render slots, so two renders on the same slot reuse its
-    connections and TLS sessions; no page, DOM, or cookie crosses between them.
+    Every scrape gets a fresh page, an empty cookie jar, and empty web storage,
+    with stealth transport always enabled. Renders are dispatched onto a fixed
+    set of long-lived render slots, so two renders on the same slot reuse its
+    connections and TLS sessions; no page, DOM, cookie, or stored value crosses
+    between them.
   </div>
   <h3>Why Obscura replaced the older renderer</h3>
   <p>
