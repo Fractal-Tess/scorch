@@ -58,13 +58,40 @@ impl Bing {
         }
 
         let started = Instant::now();
+        let mut hits = self.fetch_hits(query, Some(&query.country)).await?;
+        if hits.is_empty() {
+            // Bing answers "no results" to ordinary queries when the requested
+            // country is not the one the request comes from. Results for the
+            // wrong region are more useful than a false empty answer.
+            hits = self.fetch_hits(query, None).await?;
+        }
+        hits.truncate(query.limit);
+        debug!(
+            engine = NAME,
+            result_count = hits.len(),
+            "search engine completed"
+        );
+        Ok(EngineOutput {
+            engine: NAME,
+            hits,
+            elapsed: started.elapsed(),
+        })
+    }
+
+    async fn fetch_hits(
+        &self,
+        query: &SearchQuery,
+        country: Option<&str>,
+    ) -> Result<Vec<SearchHit>> {
         let mut endpoint = Url::parse(ENDPOINT).expect("constant endpoint is valid");
         endpoint
             .query_pairs_mut()
-            .append_pair("q", search)
+            .append_pair("q", query.query.trim())
             .append_pair("count", &query.limit.to_string())
-            .append_pair("setlang", &query.language)
-            .append_pair("cc", &query.country);
+            .append_pair("setlang", &query.language);
+        if let Some(country) = country {
+            endpoint.query_pairs_mut().append_pair("cc", country);
+        }
         let request = self.client.get(endpoint);
         let response = tokio::time::timeout(self.timeout, request.send())
             .await
@@ -80,19 +107,7 @@ impl Bing {
             });
         }
         let body = read_limited(response, NAME, self.response_limit).await?;
-        let html = String::from_utf8_lossy(&body);
-        let mut hits = parse(&html);
-        hits.truncate(query.limit);
-        debug!(
-            engine = NAME,
-            result_count = hits.len(),
-            "search engine completed"
-        );
-        Ok(EngineOutput {
-            engine: NAME,
-            hits,
-            elapsed: started.elapsed(),
-        })
+        Ok(parse(&String::from_utf8_lossy(&body)))
     }
 }
 
