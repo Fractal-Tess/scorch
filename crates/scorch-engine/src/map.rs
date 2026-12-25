@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use quick_xml::{Reader, events::Event};
+use quick_xml::{Reader, escape::resolve_predefined_entity, events::Event};
 use scorch_types::{MapRequest, MapResponse};
 use url::Url;
 
@@ -128,19 +128,43 @@ pub async fn map(fetcher: &SafeFetcher, request: &MapRequest) -> Result<MapRespo
 
 fn parse_sitemap(xml: &str) -> (Vec<String>, Vec<String>) {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
     let is_index = xml.contains("<sitemapindex") || xml.contains(":sitemapindex");
-    let mut inside_loc = false;
+    // The reader splits one `<loc>` into several events around entities and
+    // CDATA sections, so the URL is only complete at the closing tag.
+    let mut location: Option<String> = None;
     let mut locations = Vec::new();
     loop {
         match reader.read_event() {
-            Ok(Event::Start(tag)) if tag.local_name().as_ref() == b"loc" => inside_loc = true,
-            Ok(Event::Text(text)) if inside_loc => {
-                if let Ok(value) = text.decode() {
-                    locations.push(value.trim().to_owned());
+            Ok(Event::Start(tag)) if tag.local_name().as_ref() == "loc" => {
+                location = Some(String::new());
+            }
+            Ok(Event::Text(text)) => {
+                if let Some(location) = &mut location {
+                    location.push_str(&text);
                 }
             }
-            Ok(Event::End(tag)) if tag.local_name().as_ref() == b"loc" => inside_loc = false,
+            Ok(Event::CData(text)) => {
+                if let Some(location) = &mut location {
+                    location.push_str(&text);
+                }
+            }
+            Ok(Event::GeneralRef(entity)) => {
+                if let Some(location) = &mut location {
+                    if let Ok(Some(character)) = entity.resolve_char_ref() {
+                        location.push(character);
+                    } else if let Some(text) = resolve_predefined_entity(&entity) {
+                        location.push_str(text);
+                    }
+                }
+            }
+            Ok(Event::End(tag)) if tag.local_name().as_ref() == "loc" => {
+                if let Some(location) = location.take() {
+                    let location = location.trim();
+                    if !location.is_empty() {
+                        locations.push(location.to_owned());
+                    }
+                }
+            }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
@@ -229,5 +253,21 @@ mod tests {
         );
         assert!(urls.is_empty());
         assert_eq!(nested, ["https://example.com/s.xml"]);
+    }
+
+    #[test]
+    fn parse_sitemap_keeps_escaped_url_in_one_piece() {
+        let (urls, _) = parse_sitemap(
+            "<urlset><url><loc>\n  https://example.com/?a=1&amp;b=2&#38;c=3\n</loc></url></urlset>",
+        );
+        assert_eq!(urls, ["https://example.com/?a=1&b=2&c=3"]);
+    }
+
+    #[test]
+    fn parse_sitemap_reads_cdata_url() {
+        let (urls, _) = parse_sitemap(
+            "<urlset><url><loc><![CDATA[https://example.com/?a=1&b=2]]></loc></url></urlset>",
+        );
+        assert_eq!(urls, ["https://example.com/?a=1&b=2"]);
     }
 }

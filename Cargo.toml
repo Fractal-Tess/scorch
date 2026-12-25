@@ -24,17 +24,17 @@ axum = { version = "0.8.9", features = ["json", "macros"] }
 base64 = "0.23.1"
 clap = { version = "4.6.6", features = ["derive", "env"] }
 dashmap = "6.2.1"
-dom_smoothie = "0.18.0"
+dom_smoothie = "0.20.0"
 futures-util = "0.3.33"
-htmd = "0.5.5"
+htmd = "0.8.1"
 httpdate = "1.0.3"
 obscura-browser = { git = "https://github.com/h4ckf0r0day/obscura.git", rev = "f458a7f23d4a9827f8be993c6340ef829211623c", features = ["stealth"] }
-quick-xml = "0.41.0"
+quick-xml = "0.43.0"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls", "stream"] }
 rmcp = { version = "3.1.2", default-features = false, features = ["macros", "server", "transport-io"] }
 robotstxt = "0.3.0"
 schemars = { version = "1.2.2", features = ["uuid1"] }
-scraper = "0.27.0"
+scraper = "0.29.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 thiserror = "2.0.20"
@@ -63,7 +63,9 @@ obscura-browser = { git = "https://github.com/Fractal-Tess/obscura.git", rev = "
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# Obscura catches panics inside its V8 callbacks and turns them into JavaScript
+# errors. Aborting instead lets one page's recoverable fault kill the service.
+panic = "unwind"
 strip = "symbols"
 overflow-checks = true
 
