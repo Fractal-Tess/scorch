@@ -4,13 +4,30 @@ All notable changes to Scorch are documented in this file. The project follows [
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
+### Security
+
+- Fixed a page being able to crash the service. Markdown conversion recurses once per element, so a page with about 3,000 nested elements overflowed the stack and aborted `scorchd` when `onlyMainContent` was `false`; with the default it occupied a CPU until the request timed out. Pages nested past 256 levels now return their plain text as Markdown with a warning. Reproduced on 0.7.0; earlier releases use the same conversion and were not tested.
+- Updated dependencies with twelve open RustSec advisories, and the embedded V8 from 137.3 to 150.4.
+
 ### Fixed
 
+- Search engines that miss the collection window, or are skipped while cooling down, are now named in `warnings`. They were previously visible only in debug logs. The failure count also survives between searches, so an engine that keeps failing reaches the cooldown threshold; it was reset on every search before.
+- Bing no longer reports a successful empty search when the requested country differs from the one the request comes from. Scorch retries once without the country.
+- Sitemap URLs containing an XML entity such as `&amp;` are no longer split into several broken links, and URLs in CDATA sections are no longer dropped.
+- Full-page `text` output leaves out script and style source.
+- Line breaks in code blocks are no longer lost on some pages, such as the Rust book.
 - DuckDuckGo sponsored results no longer consume requested result slots. Scorch filters both the provider's `result--ad` markup and its `duckduckgo.com/y.js` redirect endpoint; a live five-result query returned five organic URLs with no sponsored redirect.
 
 ### Changed
 
-- Unified the NixOS service lifecycle around `services.scorchd.enable`, `package`, and `autoStart`. The default remains an automatically started service using the flake's tested `0.7.0` release package; `autoStart = false` retains a manually startable unit and does not change runtime policy or package version.
+- Updated the embedded Obscura by 1,245 upstream commits. More of a page's own code now runs: react.dev's interactive examples render all 253 lines instead of 141. Speed on the benchmark's four pages is unchanged within noise (0.52 s sequential median for both versions), but script-heavy pages can take longer, with react.dev going from about 0.17 s to 0.62 s. Resident memory rose from about 100 to 150 MiB after the same workload at concurrency four, partly because Obscura now caches up to 32 MiB of compiled scripts.
+- `localStorage` and IndexedDB are emptied between renders, like cookies. The new Obscura keeps both for the life of a render slot.
+- A render that panics now fails only its own request. Release builds unwind instead of aborting.
+- Main-content extraction keeps more code and list blocks. Some landing pages, such as python.org, now include their navigation.
+- Building from source requires Rust 1.100.
+- Unified the NixOS service lifecycle around `services.scorchd.enable`, `package`, and `autoStart`. The default remains an automatically started service using the flake's tested release package; `autoStart = false` retains a manually startable unit and does not change runtime policy or package version.
 
 - Concurrent equivalent scrape misses now share one bounded in-flight Obscura render while each caller retains its own timeout, requested-format extraction, and elapsed time. Active-page DOM snapshots live only until their participating callers finish extraction and are never promoted into the retained cache. Across six eight-request trials against Quotes to Scrape's JavaScript page at server concurrency four, excluding the first cold trial, the median fell from 816 ms to 408 ms and burst throughput rose from 9.80 to 19.63 requests per second, with identical Markdown.
 
@@ -173,7 +190,8 @@ All notable changes to Scorch are documented in this file. The project follows [
 - Embedded Obscura requests use fresh context, page, cookie, cache, and JavaScript state to prevent caller data leakage.
 - Render requests enforce one caller-visible deadline across validation, queueing, navigation, execution, serialization, and screenshots.
 
-[Unreleased]: https://github.com/Fractal-Tess/scorch/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Fractal-Tess/scorch/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Fractal-Tess/scorch/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Fractal-Tess/scorch/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Fractal-Tess/scorch/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Fractal-Tess/scorch/compare/v0.5.0...v0.5.1

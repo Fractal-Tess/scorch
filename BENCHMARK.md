@@ -22,6 +22,20 @@ This is a small end-to-end browser-rendered Markdown scrape and deployment-footp
 
 The benchmark was collected twice. Where the two runs disagreed, the table reports whichever figure is worse for Scorch and better for Firecrawl, so the margins are the conservative ones: the other collection put Scorch at 0.617 s sequential, 1.225 s per parallel trial, and 6.53 req/s. Scorch's advantage here is recent and is not a property of `0.5.0`, which measured 1.822 s sequential and 1.05 req/s against a comparable Firecrawl result; removing screenshot rendering and pooling browser connections account for the change. Scorch's default maximum concurrency is now higher than the four used here, which raises throughput further on this host but would no longer match Firecrawl's tested configuration.
 
+## Scorch 0.8.0
+
+The comparison above has not been repeated for `0.8.0`. On December 25, 2026, `0.8.0` was instead measured against the last build before its browser update, on the same four pages with both servers running and requests interleaved:
+
+| Measured result | Before | `0.8.0` |
+| --- | ---: | ---: |
+| Sequential scrape latency, median (20 requests) | 0.528 s | 0.520 s |
+| Parallel trial duration, median (5 trials of 8 requests, concurrency 4) | 1.594 s | 1.372 s |
+| Resident memory after start-up | 30 MiB | 39 MiB |
+| Resident memory after the workload | 102 MiB | 147 MiB |
+| Peak resident memory | 119 MiB | 160 MiB |
+
+The parallel difference is within the variation between runs; two other collections put the versions level. Memory here is process RSS after a 16-page corpus and the four-page workload, so it is not comparable with the cgroup figures above.
+
 ## Workload
 
 Four public pages were used: Example Domain, Scrape This Site, Books to Scrape, and Quotes to Scrape's JavaScript page. Sequential latency is the pooled median of 12 balanced requests, three per URL. Parallel throughput is derived from the median of three balanced eight-request trials (two requests per URL per trial) at client concurrency four. Product and URL order were alternated. Both APIs had browser rendering forced with a 1 ms post-load wait and 30-second timeout; Firecrawl caching was disabled. Success required a successful API response, a 2xx/3xx page status, non-empty Markdown containing page-specific expected content, and, for Scorch, confirmation that Obscura rendered the page.
