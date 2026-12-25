@@ -19,15 +19,15 @@
 
           # Keep the release tag and fixed archive hashes together. Promotion CI
           # updates these only after both immutable artifacts have been prepared.
-          version = "0.8.0";
+          version = "0.8.1";
           releaseArtifacts = {
             x86_64-linux = {
               target = "x86_64-unknown-linux-gnu";
-              hash = "sha256-ZnfEpS3J/+uwBn6Jexxs8plsGgT5QSrPPjlKAmPq2dw=";
+              hash = "sha256-toVYKknXNwAl9oozTXhextvcXz+zD+wQ2BiYUmo4Ad0=";
             };
             aarch64-linux = {
               target = "aarch64-unknown-linux-gnu";
-              hash = "sha256-V6bHwLGqsFNjF1dtgNZChpYYsTQPKsUo/pStjQlB4cU=";
+              hash = "sha256-C/9APC9I2ZOvHalDsQ+/T2BjZptB6/cp1F/7T73GCQw=";
             };
           };
           artifact = releaseArtifacts.${pkgs.stdenv.hostPlatform.system};
@@ -160,8 +160,8 @@
               touch "$out"
             '';
           version = pkgs.runCommand "scorch-version-check" { } ''
-            test "$(${packages.scorch}/bin/scorch --version)" = 'scorch 0.8.0'
-            test "$(${packages.scorchd}/bin/scorchd --version)" = 'scorchd 0.8.0'
+            test "$(${packages.scorch}/bin/scorch --version)" = 'scorch 0.8.1'
+            test "$(${packages.scorchd}/bin/scorchd --version)" = 'scorchd 0.8.1'
             touch "$out"
           '';
         }
